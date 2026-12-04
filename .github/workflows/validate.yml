@@ -1,8 +1,14 @@
 name: Validate
 
+# Documentation-only changes spend no hosted minutes. GitHub applies
+# paths-ignore only when every changed path matches, so any code change still
+# runs the full validation.
 on:
   push:
     branches: ["main"]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
   pull_request:
     types:
       - opened
@@ -11,6 +17,9 @@ on:
       - synchronize
     branches:
       - "main"
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
 
 env:
   UV_SYSTEM_PYTHON: 1

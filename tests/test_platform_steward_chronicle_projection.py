@@ -808,4 +808,6 @@ def test_source_only_consumer_paths_skip_ghcr_but_validation_remains_unfiltered(
     validate = (ROOT / ".github" / "workflows" / "validate.yml").read_text(encoding="utf-8")
     assert '      - "dash/platform_steward_chronicle_projection.py"' in ghcr
     assert '      - "tests/test_platform_steward_chronicle_projection.py"' in ghcr
-    assert "paths-ignore:" not in validate
+    # Validation skips documentation-only changes and nothing else.
+    assert "platform_steward_chronicle_projection" not in validate
+    assert validate.count("paths-ignore:") == validate.count('paths-ignore:\n      - "**/*.md"\n      - "docs/**"\n')

@@ -21,6 +21,9 @@ on:
       - "dash/platform_steward_chronicle_projection.py"
       - "tests/test_platform_steward_chronicle_projection.py"
       - ".github/workflows/ghcr-build.yml"
+      # Documentation-only pushes spend no hosted minutes.
+      - "**/*.md"
+      - "docs/**"
   workflow_dispatch:
     inputs:
       publish_image:
