@@ -54,9 +54,11 @@ def test_image_publication_requires_manual_main_opt_in() -> None:
 
     validation_bytes = (workflows / "validate.yml").read_bytes()
     validation = yaml.load(validation_bytes, Loader=yaml.BaseLoader)
-    assert validation["on"]["push"] == {"branches": ["main"]}
+    docs_only = ["**/*.md", "docs/**"]
+    assert validation["on"]["push"] == {"branches": ["main"], "paths-ignore": docs_only}
     assert validation["on"]["pull_request"] == {
         "types": ["opened", "edited", "reopened", "synchronize"],
         "branches": ["main"],
+        "paths-ignore": docs_only,
     }
     assert "if" not in validation["jobs"]["validate"]

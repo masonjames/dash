@@ -1,10 +1,13 @@
 name: GitHub Actions Security Analysis with zizmor
 
 on:
+  # zizmor only audits GitHub Actions files; other changes cannot alter its result.
   push:
     branches: ["main"]
+    paths: [".github/**"]
   pull_request:
     branches: ["**"]
+    paths: [".github/**"]
   workflow_dispatch:
 
 permissions: {}
