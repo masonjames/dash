@@ -3,16 +3,16 @@
   "table_description": "Docker container lifecycle events captured from host event streams. Critical for incident investigation and crash-loop detection.",
   "use_cases": [
     "Detect crash-looping containers (multiple die/start events in short window)",
-    "Find OOM-killed containers (event_type='oom' or exit_code=137)",
+    "Count explicit OOM lifecycle events (oom, container.oom, container_oom)",
     "Correlate container restarts with deploy events for root cause analysis",
     "Track container lifecycle patterns over time"
   ],
   "data_quality_notes": [
     "event_type values: 'die', 'oom', 'start', 'stop', 'service_update', 'create', 'destroy'",
-    "exit_code 137 = SIGKILL (usually OOM), 143 = SIGTERM (graceful), 0 = clean exit",
+    "Exit 137 alone does not identify an OOM kill. Record a restart or an affected service only with separate evidence.",
     "container_name may include Dokploy suffixes — use LIKE for fuzzy matching",
     "service_name is the Docker Swarm service name (may differ from container name)",
-    "Events are ingested near-real-time from Docker event webhooks"
+    "An external event ID is unique when supplied. Replayed IDs do not add rows. Legacy rows without IDs cannot be reliably deduplicated. Alert notifications and undated flags are not lifecycle events."
   ],
   "table_columns": [
     {"name": "id", "type": "SERIAL", "description": "Auto-increment primary key"},

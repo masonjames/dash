@@ -803,3 +803,42 @@ def test_comparable_lookup_requires_explicit_environment_and_service(monkeypatch
 
     assert comparables == []
     assert evidence == []
+
+
+@pytest.mark.parametrize("event_type", ["oom", "container.oom", "container_oom", "OOM"])
+def test_oom_event_aliases_replay_once(event_type: str) -> None:
+    event = _evidence("ev_lifecycle", payload={"event": {"event_type": event_type}})
+    other = _evidence("ev_unrelated", payload={"event": {"event_type": "restart", "exit_code": 137}})
+    result = diagnose_evidence([event, event, other])
+    assert result.root_cause is CauseCode.CONTAINER_OOM
+    assert result.summary_evidence_ids == ["ev_lifecycle"]
+    assert len(result.hypotheses) == 1
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"event_type": "container.oom", "details": {"source": "grafana"}},
+        {"event_type": "container.oom", "details": {"source": "deploy"}},
+        {"event_type": "alert.firing", "labels": {"event_type": "container.oom"}},
+        {"event_type": "alert.resolved", "payload": {"oom_killed": True}},
+        {"event": {"service_name": "other-app", "event_type": "oom"}},
+        {"service": "other-app", "container": {"OOMKilled": True}},
+        {"oom_24h": 3},
+        {"oom_events_24h": True},
+        {"oom_events_24h": 0},
+        {"oom_events_24h": None},
+        {"restart_count": 4},
+        {"event_type": "die", "exit_code": 137},
+    ],
+)
+def test_oom_requires_matching_lifecycle_evidence(payload: dict[str, Any]) -> None:
+    item = _evidence("ev_context", payload=payload)
+    assert diagnose_evidence([item]).root_cause is None
+
+
+def test_memory_flag_is_undated_and_does_not_establish_a_restart() -> None:
+    result = diagnose_evidence([_evidence("ev_flag", payload={"container": {"OOMKilled": True}})])
+    assert result.root_cause is CauseCode.CONTAINER_OOM
+    assert "undated" in result.hypotheses[0].statement
+    assert "restart" not in result.hypotheses[0].statement

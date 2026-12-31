@@ -229,8 +229,16 @@ ORDER BY source_service, neighbor_service
 -- <query>
 SELECT
     (SELECT COUNT(*) FROM drift_observations WHERE resolved_at IS NULL) AS active_drift,
-    (SELECT COUNT(*) FROM docker_events
-        WHERE event_type = 'oom' AND occurred_at > NOW() - INTERVAL '24 hours') AS oom_24h,
+    -- Count observed lifecycle rows. NULL means no such rows. A zero is
+    -- limited to the rows received and cannot establish continuous coverage.
+    (SELECT CASE WHEN COUNT(*) > 0 THEN
+        COUNT(*) FILTER (WHERE LOWER(event_type) IN ('oom', 'container.oom', 'container_oom'))
+        END
+     FROM docker_events
+     WHERE occurred_at > NOW() - INTERVAL '24 hours' AND occurred_at <= NOW()
+       AND LOWER(event_type) NOT LIKE 'alert.%'
+       AND (details->>'source' IS NULL OR LOWER(details->>'source') = 'docker')
+    ) AS oom_24h,
     (SELECT COUNT(*) FROM update_status
         WHERE status IN ('UPDATE AVAILABLE', 'UPSTREAM CHANGES')) AS pending_updates,
     (SELECT AVG(disk_usage_pct) FROM state_snapshots
