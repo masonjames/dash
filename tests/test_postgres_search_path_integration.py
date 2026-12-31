@@ -3052,3 +3052,53 @@ def test_inventory_queries_keep_host_identity_and_preserved_partitions() -> None
         pressure = connection.execute(queries["host_resource_pressure"]).fetchall()
         assert {row[0] for row in pressure} == {"prod", "platform-core"}
         connection.rollback()
+
+
+@pytest.mark.skipif(not os.getenv(_DSN_ENV), reason="explicit PostgreSQL integration DSN is required")
+def test_platform_health_counts_only_observed_oom_events() -> None:
+    import re
+
+    dsn = os.environ[_DSN_ENV]
+    assert conninfo_to_dict(dsn).get("dbname") == _EXPECTED_DATABASE
+    source = (ROOT / "dash/knowledge/queries/ops_queries.sql").read_text()
+    queries = dict(re.findall(r"-- <query name>(.*?)</query name>.*?-- <query>\n(.*?)-- </query>", source, re.DOTALL))
+    with psycopg.connect(dsn) as connection:
+        connection.execute("CREATE TEMP TABLE drift_observations (resolved_at timestamptz)")
+        connection.execute("CREATE TEMP TABLE update_status (status text)")
+        connection.execute("CREATE TEMP TABLE state_snapshots (captured_at timestamptz, disk_usage_pct float)")
+        connection.execute("CREATE TEMP TABLE actual_services (state text)")
+        connection.execute(
+            "CREATE TEMP TABLE docker_events (external_event_id text UNIQUE, event_type text, service_name text, "
+            "exit_code int, occurred_at timestamptz, details jsonb)"
+        )
+
+        def count() -> int | None:
+            row = connection.execute(queries["platform_health_score"]).fetchone()
+            assert row is not None
+            return row[1]
+
+        assert count() is None
+        connection.execute(
+            """INSERT INTO docker_events VALUES
+            ('old', 'oom', 'alpha', 137, NOW() - INTERVAL '24 hours', NULL),
+            ('future', 'container.oom', 'alpha', NULL, NOW() + INTERVAL '1 hour', NULL),
+            ('alert-1', 'alert.firing', 'beta', NULL, NOW(), '{"source":"grafana"}'),
+            ('alert-2', 'alert.firing', 'beta', NULL, NOW(), '{"source":"grafana"}'),
+            ('alert-3', 'container.oom', 'beta', NULL, NOW(), '{"source":"grafana"}')"""
+        )
+        assert count() is None
+        connection.execute(
+            """INSERT INTO docker_events VALUES
+            ('exit', 'die', 'alpha', 137, NOW(), NULL),
+            ('start', 'start', 'beta', NULL, NOW(), '{"source":"docker","oom_killed":true}')"""
+        )
+        assert count() == 0
+        connection.execute(
+            """INSERT INTO docker_events VALUES
+            ('one', 'oom', 'alpha', NULL, NOW(), '{"source":"docker"}'),
+            ('two', 'container.oom', 'beta', 137, NOW(), '{"source":"docker"}'),
+            ('two', 'container.oom', 'beta', 137, NOW(), '{"source":"docker"}'),
+            ('three', 'CONTAINER_OOM', 'alpha', NULL, NOW(), NULL)
+            ON CONFLICT (external_event_id) DO NOTHING"""
+        )
+        assert count() == 3

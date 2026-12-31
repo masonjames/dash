@@ -27,8 +27,8 @@
     },
     {
       "name": "OOM Frequency (24h)",
-      "definition": "Number of out-of-memory kills in the last 24 hours.",
-      "calculation": "COUNT(*) FROM docker_events WHERE event_type = 'oom' AND occurred_at > NOW() - INTERVAL '24 hours'"
+      "definition": "Observed OOM lifecycle rows in the last 24 hours. No lifecycle rows means unknown. Zero matching rows does not prove complete monitoring.",
+      "calculation": "Use platform_health_score.oom_24h for Docker and legacy unsourced rows with event type oom, container.oom or container_oom (case insensitive). Exclude alerts and future observations."
     },
     {
       "name": "Platform Health Score",
@@ -45,7 +45,7 @@
     "Platform-core services (Traefik, Dokploy, monitoring) are ALWAYS higher priority than application services",
     "Drift on public-facing domains (Traefik routers with external domains) carries 3x risk weight",
     "A deploy_started without a matching deploy_succeeded or deploy_failed within 10 minutes is likely stuck",
-    "Docker OOM events (event_type = 'oom' or exit_code = 137) are strong predictors of subsequent service restarts",
+    "Exit 137, an undated memory flag, a restart, and a recorded OOM event are separate observations. Platform totals cannot establish app impact.",
     "Update status 'UPDATE AVAILABLE' for > 30 days is considered 'stale' and escalates risk",
     "Ghost and WordPress services have MySQL sidecars — always check both when one has issues",
     "Priority tier ordering for updates: P4 (datastores) first, P0 (edge/Traefik) last",

@@ -25,7 +25,8 @@ from dash.ops_contract import (
 )
 
 
-DETECTOR_VERSION = "ops-shadow-rules-v2"
+DETECTOR_VERSION = "ops-shadow-rules-v3"
+_OOM_EVENT_TYPES = {"oom", "container.oom", "container_oom"}
 
 
 @dataclass(frozen=True)
@@ -69,28 +70,40 @@ def _walk_dicts(value: Any) -> Iterable[dict[str, Any]]:
             yield from _walk_dicts(nested)
 
 
-def _structured_oom(payload: dict[str, Any]) -> bool:
-    for item in _walk_dicts(payload):
-        normalised = {_normalise_key(key): value for key, value in item.items()}
-        if normalised.get("oom_killed") is True or normalised.get("oomkilled") is True:
-            return True
-        if str(normalised.get("oom_killed", "")).casefold() == "true":
-            return True
-        if str(normalised.get("oomkilled", "")).casefold() == "true":
-            return True
-        action = str(normalised.get("action", normalised.get("event_action", ""))).casefold()
-        event_type = str(normalised.get("event_type", "")).casefold()
-        reason = str(normalised.get("reason", "")).casefold()
-        if action == "oom" or event_type in {"container.oom", "container_oom"}:
-            return True
-        if reason in {"oomkilled", "out of memory"}:
-            return True
-        try:
-            if int(normalised.get("oom_events_24h", 0)) > 0:
-                return True
-        except (TypeError, ValueError):
-            pass
-    return False
+def _structured_oom(payload: dict[str, Any], target_service: str | None = None) -> str | None:
+    """Describe the strongest scoped observation without inferring a restart or impact."""
+    # Only inspect the canonical row and its single-event wrappers. Arbitrary
+    # labels and inventories can describe an alert or a neighbouring service.
+    observations: list[dict[str, Any]] = []
+    for raw in (payload, payload.get("event"), payload.get("container")):
+        if not isinstance(raw, dict):
+            continue
+        item = {_normalise_key(key): value for key, value in raw.items()}
+        if target_service and any(item[key] != target_service for key in ("service", "service_name") if key in item):
+            return None
+        details = item.get("details")
+        if isinstance(details, dict) and details.get("source") is not None:
+            if str(details["source"]).casefold() != "docker":
+                return None
+        if str(item.get("event_type", "")).casefold().startswith("alert."):
+            return None
+        observations.append(item)
+
+    for item in observations:
+        event_type = str(item.get("event_type", "")).casefold()
+        action = str(item.get("action", item.get("event_action", ""))).casefold()
+        if event_type in _OOM_EVENT_TYPES or action == "oom":
+            return "a container OOM event was recorded."
+    for item in observations:
+        if any(str(item.get(key, "")).casefold() == "true" for key in ("oom_killed", "oomkilled")):
+            return "the container has an undated OOM-kill flag."
+        if str(item.get("reason", "")).casefold() in {"oomkilled", "out of memory"}:
+            return "the recorded reason indicates memory exhaustion."
+        # A platform-wide oom_24h value cannot identify an affected service.
+        count = item.get("oom_events_24h")
+        if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+            return "the scoped 24-hour OOM event count is positive."
+    return None
 
 
 def _df_percent(output: Any) -> float | None:
@@ -314,11 +327,13 @@ def diagnose_evidence(evidence: list[EvidenceReference]) -> ShadowDiagnosis:
 
     signals: list[_Signal] = []
     for item in evidence:
-        if _structured_oom(item.payload):
+        target_service = item.scope.get("service")
+        service = target_service if isinstance(target_service, str) else None
+        if observation := _structured_oom(item.payload, service):
             signals.append(
                 _Signal(
                     CauseCode.CONTAINER_OOM,
-                    "root_cause=container_oom; structured lifecycle evidence explicitly reports an OOM kill.",
+                    f"root_cause=container_oom; {observation}",
                     0.98,
                     (item.id,),
                 )
@@ -344,11 +359,7 @@ def diagnose_evidence(evidence: list[EvidenceReference]) -> ShadowDiagnosis:
                 )
             )
 
-        target_service = item.scope.get("service")
-        if _unhealthy_service(
-            item.payload,
-            target_service if isinstance(target_service, str) else None,
-        ):
+        if _unhealthy_service(item.payload, service):
             signals.append(
                 _Signal(
                     CauseCode.SERVICE_UNHEALTHY,
